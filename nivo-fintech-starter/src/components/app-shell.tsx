@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Activity, ArrowDownLeft, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, Bitcoin, Check, ChevronDown, ChevronRight, CircleHelp, CreditCard, Eye, EyeOff, Home, Info, LayoutGrid, LockKeyhole, Plus, Settings2, ShieldCheck, Snowflake, Wallet, X, type LucideIcon } from "lucide-react";
 import { assets } from "@/lib/demo-data";
-import { useDemoStore } from "@/lib/demo-store";
+import { hasDemoStorageProblem, useDemoStore } from "@/lib/demo-store";
 import ActivityCenter from "@/components/activity-center";
 import { calculateOverview, transactionDateKey, toCents, type Period } from "@/lib/financial";
 import type { Transaction } from "@/lib/types";
@@ -72,8 +72,9 @@ export default function AppShell() {
     const onStorageError = () => setStorageWarning(true);
     window.addEventListener("nivo-storage-error", onStorageError);
     // Persist the initial fixture dates the first time, rather than regenerating them on every reload.
-    try { const saved = localStorage.getItem("nivo-demo-state-v1"); if (saved) JSON.parse(saved); else useDemoStore.setState({ items: useDemoStore.getState().items }); }
+    try { if (!localStorage.getItem("nivo-demo-state-v1") && !hasDemoStorageProblem()) useDemoStore.setState({ items: useDemoStore.getState().items }); }
     catch { setStorageWarning(true); }
+    if (hasDemoStorageProblem()) setStorageWarning(true);
     setToday(new Date());
     setReady(true);
     return () => window.removeEventListener("nivo-storage-error", onStorageError);
@@ -117,8 +118,8 @@ export default function AppShell() {
         </div>
       </header>
       <main className="main-content" id="main-content">
-        {!ready ? <div className="loading-state" role="status"><span className="loading-dot"/> Loading your demo workspace…</div> : <>
-          {storageWarning && <div className="inline-warning" role="status">Demo storage could not be read or written. Changes may not persist.</div>}
+        {!ready ? <div className="loading-state" role="status"><div className="loading-content"><div><span className="loading-dot"/> Loading your demo workspace…</div><p>If the dashboard does not open, check your connection and <a href="/">reload the page</a>. Your local demo data will not be deleted.</p><noscript><p>JavaScript is required to use the dashboard. Enable it and reload this page.</p></noscript></div></div> : <>
+          {storageWarning && <div className="inline-warning" role="status">Demo storage could not be read or written safely. Existing data is preserved; changes in this session will not be saved.</div>}
           {active === "Home" ? <>
             <div className="welcome"><div><div className="welcome-date"><span className="date-dot"/>{nowLabel}</div><h1>Your money, <em>made clear.</em></h1><p>Welcome to your financial overview. Everything in one place.</p></div><button className="primary-button" onClick={openTransfer}><ArrowUpRight size={17}/> Send money</button></div>
             <div className="overview-label"><div><span className="eyebrow">THE BIG PICTURE</span><h2>Overview <span className="demo-tag">DEMO DATA</span></h2></div><div className="period-control"><label htmlFor="period">Time period</label><select id="period" value={period} onChange={e => setPeriod(Number(e.target.value) as Period)}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select><ChevronDown size={14}/></div></div>
@@ -185,6 +186,6 @@ export default function AppShell() {
     </div>
     <nav className="mobile-nav" aria-label="Mobile navigation">{mobileNav.map(({label, icon: Icon}) => <button key={label} onClick={() => label === "Activity" ? openActivity() : go(label)} aria-current={active === label ? "page" : undefined} className={active === label ? "active" : ""}><Icon size={19}/><span>{label === "Home" ? "Overview" : label}</span></button>)}</nav>
     {notice && <div className="toast" role="status"><Check size={18}/><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss message"><X size={17}/></button></div>}
-    <dialog ref={dialogRef} className="transfer-dialog" onClose={() => setTransferOpen(false)}><div className="dialog-heading"><div><div className="eyebrow">SIMULATED WORKFLOW</div><h2>Send demo money</h2><p>No real money will be moved.</p></div><IconButton label="Close transfer" onClick={() => setTransferOpen(false)}><X size={18}/></IconButton></div><form onSubmit={e => {e.preventDefault();sendDemoTransfer();}}><label htmlFor="recipient">Recipient name</label><input id="recipient" autoComplete="off" maxLength={80} value={recipient} onChange={e => setRecipient(e.target.value)} placeholder="e.g. Alex Morgan"/><label htmlFor="amount">Amount (EUR)</label><input id="amount" type="text" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} aria-describedby={formError ? "transfer-error" : undefined}/><div className="dialog-balance"><span>Available demo balance</span><strong>{value(toCents(balance))}</strong></div>{formError && <p id="transfer-error" className="form-error" role="alert">{formError}</p>}<button className="primary-button dialog-submit" type="submit">Confirm demo transfer <ArrowRight size={16}/></button></form></dialog>
+    {ready && <dialog ref={dialogRef} className="transfer-dialog" onClose={() => setTransferOpen(false)}><div className="dialog-heading"><div><div className="eyebrow">SIMULATED WORKFLOW</div><h2>Send demo money</h2><p>No real money will be moved.</p></div><IconButton label="Close transfer" onClick={() => setTransferOpen(false)}><X size={18}/></IconButton></div><form onSubmit={e => {e.preventDefault();sendDemoTransfer();}}><label htmlFor="recipient">Recipient name</label><input id="recipient" autoComplete="off" maxLength={80} value={recipient} onChange={e => setRecipient(e.target.value)} placeholder="e.g. Alex Morgan"/><label htmlFor="amount">Amount (EUR)</label><input id="amount" type="text" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} aria-describedby={formError ? "transfer-error" : undefined}/><div className="dialog-balance"><span>Available demo balance</span><strong>{value(toCents(balance))}</strong></div>{formError && <p id="transfer-error" className="form-error" role="alert">{formError}</p>}<button className="primary-button dialog-submit" type="submit">Confirm demo transfer <ArrowRight size={16}/></button></form></dialog>}
   </div>;
 }

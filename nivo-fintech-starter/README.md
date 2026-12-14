@@ -6,7 +6,7 @@ A Next.js App Router financial dashboard using TypeScript, Tailwind CSS, Zustand
 
 **All balances, cards, holdings and transactions are simulated.** No bank, card issuer, crypto exchange, payment service, identity provider or backend is connected. Do not enter real personal, banking or payment information. A demo transfer only changes this browser's local demo data; add money is not available.
 
-The single-page workspace uses in-page navigation rather than separate account or transaction routes. Card freeze, transfers and balance visibility are persisted locally where browser storage is available. A warning is displayed if browser storage cannot be read or written. There is no authentication or account ownership model.
+The single-page workspace uses in-page navigation rather than separate account or transaction routes. Card freeze, transfers and balance visibility are persisted locally where browser storage is available. If saved demo data is unreadable or malformed, the dashboard opens in memory, shows a warning, and does not overwrite the original stored value; changes in that session are not saved. A warning also appears if browser storage is unavailable. There is no authentication or account ownership model.
 
 ## Activity workspace
 
@@ -33,3 +33,15 @@ npm run build
 ```
 
 There is no lint script or lint configuration in this starter. The tests cover date windows, statuses, transfers, duplicate IDs, empty periods, money parsing and integer-cent totals.
+
+### Production startup regression test
+
+The browser test checks hydration in Portuguese and English, saved data, storage failures, and the no-JavaScript fallback. Install Chromium with `npx playwright-core install chromium` (and its system dependencies), then in separate terminals run:
+
+```bash
+npm run build
+npm start
+npm run test:browser
+```
+
+Set `CHROMIUM_EXECUTABLE` to use an existing Chromium binary and `NIVO_TEST_URL` to test a different local server. The browser tests modify local storage on the test origin, so use an isolated test server.

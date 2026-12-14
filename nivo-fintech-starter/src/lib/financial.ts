@@ -1,4 +1,4 @@
-import type { Transaction } from "./types";
+import type { Transaction, TransactionKind, TransactionStatus } from "./types";
 
 export type Period = 7 | 30 | 90;
 export type CategoryTotal = { category: string; cents: number; percentage: number };
@@ -47,6 +47,46 @@ export function deduplicate(items: Transaction[]): Transaction[] {
   });
 }
 
+export type ActivityFilters = {
+  query: string;
+  category: string;
+  status: TransactionStatus | "all";
+  kind: TransactionKind | "all";
+  period: Period | "all";
+  order: "newest" | "oldest";
+};
+
+export function normalizedKind(item: Transaction): TransactionKind {
+  return item.category.trim().toLowerCase() === "transfer" ? "transfer" : item.kind;
+}
+
+// Unknown dates always sort last, in either direction. ISO timestamps on the
+// same day sort by time; date-only records use noon in the local timezone.
+function transactionTime(item: Transaction): number | null {
+  if (!transactionDateKey(item.date)) return null;
+  const value = /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? `${item.date}T12:00:00` : item.date;
+  return new Date(value).getTime();
+}
+
+export function filterActivity(items: Transaction[], filters: ActivityFilters, now: Date = new Date()): Transaction[] {
+  const query = filters.query.trim().toLocaleLowerCase();
+  const end = shiftedDay(now, 0);
+  const start = filters.period === "all" ? null : shiftedDay(now, -(filters.period - 1));
+  return deduplicate(items).filter(item => {
+    const date = transactionDateKey(item.date);
+    return (!filters.category || item.category === filters.category)
+      && (filters.status === "all" || item.status === filters.status)
+      && (filters.kind === "all" || normalizedKind(item) === filters.kind)
+      && (!start || (date !== null && date >= start && date <= end))
+      && (!query || `${item.merchant} ${item.category} ${item.status}`.toLocaleLowerCase().includes(query));
+  }).sort((a, b) => {
+    const aTime = transactionTime(a), bTime = transactionTime(b);
+    if (aTime === null) return bTime === null ? 0 : 1;
+    if (bTime === null) return -1;
+    return filters.order === "newest" ? bTime - aTime : aTime - bTime;
+  });
+}
+
 export function calculateOverview(items: Transaction[], period: Period, now: Date = new Date()) {
   const today = shiftedDay(now, 0);
   const start = shiftedDay(now, -(period - 1));
@@ -60,7 +100,7 @@ export function calculateOverview(items: Transaction[], period: Period, now: Dat
   // Only completed, correctly signed EUR income and expenses affect cash flow.
   // Older demo data marked an incoming transfer as income; its Transfer category
   // takes precedence so it is not misrepresented as income.
-  const financial = (list: Transaction[]) => list.filter(item => item.currency === "EUR" && item.status === "completed" && item.category.trim().toLowerCase() !== "transfer" && ((item.kind === "income" && item.amount > 0) || (item.kind === "expense" && item.amount < 0)));
+  const financial = (list: Transaction[]) => list.filter(item => item.currency === "EUR" && item.status === "completed" && normalizedKind(item) !== "transfer" && ((item.kind === "income" && item.amount > 0) || (item.kind === "expense" && item.amount < 0)));
   const completed = financial(current);
   const previous = financial(unique.filter(item => inRange(item, previousStart, shiftedDay(now, -period))));
   const income = completed.filter(item => item.kind === "income").reduce((sum, item) => sum + toCents(item.amount), 0);
@@ -77,6 +117,6 @@ export function calculateOverview(items: Transaction[], period: Period, now: Dat
     const bucket = completed.filter(item => inRange(item, from, to));
     activity.push({ date: from, endDate: to, income: bucket.filter(item => item.kind === "income").reduce((s, item) => s + toCents(item.amount), 0), expenses: bucket.filter(item => item.kind === "expense").reduce((s, item) => s - toCents(item.amount), 0) });
   }
-  const sorted = [...unique].sort((a, b) => (transactionDateKey(b.date) || "").localeCompare(transactionDateKey(a.date) || ""));
+  const sorted = filterActivity(unique, { query: "", category: "", status: "all", kind: "all", period: "all", order: "newest" }, now);
   return { current, sorted, income, expenses, net: income - expenses, previousExpenses, spending, activity, hasActivity: completed.length > 0, undated: unique.filter(item => !transactionDateKey(item.date)).length };
 }

@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Activity, ArrowDownLeft, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, Bitcoin, Check, ChevronDown, ChevronRight, CircleHelp, CreditCard, Eye, EyeOff, Home, Info, LayoutGrid, LockKeyhole, Plus, Search, Settings2, ShieldCheck, Snowflake, Wallet, X, type LucideIcon } from "lucide-react";
+import { Activity, ArrowDownLeft, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, Bitcoin, Check, ChevronDown, ChevronRight, CircleHelp, CreditCard, Eye, EyeOff, Home, Info, LayoutGrid, LockKeyhole, Plus, Settings2, ShieldCheck, Snowflake, Wallet, X, type LucideIcon } from "lucide-react";
 import { assets } from "@/lib/demo-data";
 import { useDemoStore } from "@/lib/demo-store";
+import ActivityCenter from "@/components/activity-center";
 import { calculateOverview, transactionDateKey, toCents, type Period } from "@/lib/financial";
 import type { Transaction } from "@/lib/types";
 
@@ -52,8 +53,9 @@ export default function AppShell() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
+  const [activityVersion, setActivityVersion] = useState(0);
+  const [activityCategory, setActivityCategory] = useState("");
+  const [activityPeriod, setActivityPeriod] = useState<Period | "all">("all");
   const [ready, setReady] = useState(false);
   const [storageWarning, setStorageWarning] = useState(false);
   const [today, setToday] = useState<Date | null>(null);
@@ -83,10 +85,9 @@ export default function AppShell() {
     if (!transferOpen && dialog.open) dialog.close();
   }, [transferOpen]);
   const overview = useMemo(() => calculateOverview(items, period, today || new Date()), [items, period, today]);
-  const activityItems = useMemo(() => overview.sorted.filter(item => (!category || item.category === category) && `${item.merchant} ${item.category} ${item.status}`.toLowerCase().includes(query.toLowerCase().trim())), [overview.sorted, query, category]);
   const value = (cents: number) => balanceVisible ? fmt(cents) : "••••••";
   const go = (page: Page) => { setActive(page); setNotificationsOpen(false); setProfileOpen(false); window.scrollTo({ top: 0, behavior: "auto" }); };
-  const openActivity = (selectedCategory = "") => { setCategory(selectedCategory); setQuery(""); go("Activity"); };
+  const openActivity = (selectedCategory = "") => { setActivityVersion(version => version + 1); setActivityCategory(selectedCategory); setActivityPeriod(selectedCategory ? period : "all"); go("Activity"); };
   const openTransfer = () => { setFormError(""); setTransferOpen(true); };
   const sendDemoTransfer = () => {
     const result = simulateTransfer(recipient, amount);
@@ -101,8 +102,8 @@ export default function AppShell() {
     <aside className="sidebar" aria-label="Main navigation">
       <button className="brand" onClick={() => go("Home")} aria-label="NIVO home"><span className="brand-mark">n</span><span>nivo<span className="brand-dot">.</span></span></button>
       <div className="workspace-label">YOUR WORKSPACE <span>01</span></div>
-      <nav aria-label="Overview"><p className="nav-caption">MENU</p>{mainNav.map(({label, icon: Icon}) => <button key={label} onClick={() => go(label)} aria-current={active === label ? "page" : undefined} className={`nav-item ${active === label ? "active" : ""}`}><Icon size={18}/><span>{label === "Home" ? "Overview" : label}</span>{active === label && <span className="nav-active-dot"/>}</button>)}</nav>
-      <nav aria-label="Preferences" className="preferences-nav"><p className="nav-caption">GENERAL</p>{settingsNav.map(({label, icon: Icon}) => <button key={label} onClick={() => go(label)} aria-current={active === label ? "page" : undefined} className={`nav-item ${active === label ? "active" : ""}`}><Icon size={18}/><span>{label}</span></button>)}</nav>
+      <nav aria-label="Overview"><p className="nav-caption">MENU</p>{mainNav.map(({label, icon: Icon}) => <button key={label} onClick={() => label === "Activity" ? openActivity() : go(label)} aria-current={active === label ? "page" : undefined} className={`nav-item ${active === label ? "active" : ""}`}><Icon size={18}/><span>{label === "Home" ? "Overview" : label}</span>{active === label && <span className="nav-active-dot"/>}</button>)}</nav>
+      <nav aria-label="Preferences" className="preferences-nav"><p className="nav-caption">GENERAL</p>{settingsNav.map(({label, icon: Icon}) => <button key={label} onClick={() => label === "Activity" ? openActivity() : go(label)} aria-current={active === label ? "page" : undefined} className={`nav-item ${active === label ? "active" : ""}`}><Icon size={18}/><span>{label}</span></button>)}</nav>
       <div className="sidebar-footer"><span className="footer-shield"><ShieldCheck size={17}/></span><div><strong>Demo environment</strong><p>Simulated money, real clarity.</p></div></div>
     </aside>
     <div className="main-shell">
@@ -168,7 +169,7 @@ export default function AppShell() {
             <div className="bottom-disclaimer"><ShieldCheck size={15}/> Your demo workspace is simulated. No real money is connected or moved. <span>BUILT FOR CLARITY ✳</span></div>
           </> : active === "Activity" ? <>
             <div className="page-heading"><div><div className="eyebrow">YOUR WORKSPACE / ACTIVITY</div><h1>All activity<span className="heading-dot">.</span></h1><p>Browse your locally stored demo transactions.</p></div><button className="secondary-button" onClick={() => go("Home")}>Back to overview</button></div>
-            <section className="panel full-panel"><SectionHeading eyebrow="TRANSACTION HISTORY" title="Your activity" description="All statuses · all dates"/><div className="filter-row"><div className="search-box"><Search size={17}/><label htmlFor="transaction-search" className="sr-only">Search transactions</label><input id="transaction-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search transactions"/></div>{category && <button className="filter-chip" onClick={() => setCategory("")}>Category: {category} <X size={14}/><span className="sr-only"> Clear category filter</span></button>}</div><TransactionRows items={activityItems} visible={balanceVisible} emptyMessage="No transactions match your search."/><p className="table-note">Pending and failed transactions are shown here but excluded from dashboard totals. Transfers are not counted as income or expenses.</p></section>
+            <ActivityCenter key={activityVersion} items={items} visible={balanceVisible} now={today || new Date()} initialCategory={activityCategory} initialPeriod={activityPeriod}/>
           </> : active === "Cards" ? <>
             <div className="page-heading"><div><div className="eyebrow">YOUR WORKSPACE / CARDS</div><h1>Your cards<span className="heading-dot">.</span></h1><p>Manage your simulated NIVO card.</p></div><button className="secondary-button" onClick={() => go("Home")}>Back to overview</button></div>
             <div className="cards-page"><section className="demo-card"><div className="card-top"><span>NIVO VIRTUAL<br/><small>EVERYDAY CARD · DEMO</small></span><b>nivo.</b></div><div className="card-chip"/><div className="card-number">•••• &nbsp; •••• &nbsp; •••• &nbsp; {card.lastFour}</div><div className="card-bottom"><span>CARD HOLDER<strong>{card.holder}</strong></span><span>EXPIRES<strong>{card.expiry}</strong></span></div>{card.frozen && <div className="card-frozen"><Snowflake size={24}/> Card frozen</div>}</section><section className="panel card-controls"><SectionHeading eyebrow="CARD SETTINGS" title="Card controls" description="Changes are stored only in this browser."/><button className="control-row" onClick={toggleCardFrozen} aria-pressed={card.frozen}><span><Snowflake size={19}/><span><strong>{card.frozen ? "Unfreeze card" : "Freeze card"}</strong><small>{card.frozen ? "This demo card is frozen" : "Temporarily pause this demo card"}</small></span></span><span className={`switch ${card.frozen ? "on" : ""}`}><i/></span></button><p className="table-note">This card is a fixture. No real card is affected.</p></section></div>
@@ -182,7 +183,7 @@ export default function AppShell() {
         </>}
       </main>
     </div>
-    <nav className="mobile-nav" aria-label="Mobile navigation">{mobileNav.map(({label, icon: Icon}) => <button key={label} onClick={() => go(label)} aria-current={active === label ? "page" : undefined} className={active === label ? "active" : ""}><Icon size={19}/><span>{label === "Home" ? "Overview" : label}</span></button>)}</nav>
+    <nav className="mobile-nav" aria-label="Mobile navigation">{mobileNav.map(({label, icon: Icon}) => <button key={label} onClick={() => label === "Activity" ? openActivity() : go(label)} aria-current={active === label ? "page" : undefined} className={active === label ? "active" : ""}><Icon size={19}/><span>{label === "Home" ? "Overview" : label}</span></button>)}</nav>
     {notice && <div className="toast" role="status"><Check size={18}/><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss message"><X size={17}/></button></div>}
     <dialog ref={dialogRef} className="transfer-dialog" onClose={() => setTransferOpen(false)}><div className="dialog-heading"><div><div className="eyebrow">SIMULATED WORKFLOW</div><h2>Send demo money</h2><p>No real money will be moved.</p></div><IconButton label="Close transfer" onClick={() => setTransferOpen(false)}><X size={18}/></IconButton></div><form onSubmit={e => {e.preventDefault();sendDemoTransfer();}}><label htmlFor="recipient">Recipient name</label><input id="recipient" autoComplete="off" maxLength={80} value={recipient} onChange={e => setRecipient(e.target.value)} placeholder="e.g. Alex Morgan"/><label htmlFor="amount">Amount (EUR)</label><input id="amount" type="text" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} aria-describedby={formError ? "transfer-error" : undefined}/><div className="dialog-balance"><span>Available demo balance</span><strong>{value(toCents(balance))}</strong></div>{formError && <p id="transfer-error" className="form-error" role="alert">{formError}</p>}<button className="primary-button dialog-submit" type="submit">Confirm demo transfer <ArrowRight size={16}/></button></form></dialog>
   </div>;

@@ -8,6 +8,10 @@ A Next.js App Router financial dashboard using TypeScript, Tailwind CSS, Zustand
 
 The single-page workspace uses in-page navigation rather than separate account or transaction routes. Card freeze, transfers and balance visibility are persisted locally where browser storage is available. A warning is displayed if browser storage cannot be read or written. There is no authentication or account ownership model.
 
+## Activity workspace
+
+Search and filter the local transaction history by period, category, status and type. Results can be sorted by date and loaded in batches; select a transaction to inspect its simulated details. Opening a spending category from the dashboard carries over the selected period and shows completed expenses in that category. Undated legacy records appear under “All dates” only. The visibility preference also hides amounts in the activity list and details.
+
 ## Dashboard calculations
 
 - The available EUR balance is the existing demo wallet balance, separate from illustrative crypto holdings. The seed balance is an opening fixture, not a sum of the displayed transaction history.

@@ -1,177 +1,189 @@
 "use client";
 
-import { useState } from "react";
-import {
-  ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Bell, Bitcoin, ChevronDown,
-  CircleHelp, CreditCard, Eye, EyeOff, Home, LayoutGrid, LockKeyhole,
-  LogOut, MoreHorizontal, Plus, Search, Settings2, ShieldCheck, Snowflake,
-  Wallet, X, ChartNoAxesCombined
-} from "lucide-react";
-import { assets, chartData } from "@/lib/demo-data";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Activity, ArrowDownLeft, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, Bitcoin, Check, ChevronDown, ChevronRight, CircleHelp, CreditCard, Eye, EyeOff, Home, Info, LayoutGrid, LockKeyhole, Plus, Search, Settings2, ShieldCheck, Snowflake, Wallet, X, type LucideIcon } from "lucide-react";
+import { assets } from "@/lib/demo-data";
 import { useDemoStore } from "@/lib/demo-store";
+import { calculateOverview, transactionDateKey, toCents, type Period } from "@/lib/financial";
+import type { Transaction } from "@/lib/types";
 
-const money = (value: number) => new Intl.NumberFormat("en-IE", {
-  style: "currency", currency: "EUR", maximumFractionDigits: 2
-}).format(value);
-
-const navGroups = [
-  { title: "OVERVIEW", links: [{ label: "Home", icon: Home }, { label: "Cards", icon: CreditCard }, { label: "Activity", icon: ArrowLeftRight }, { label: "Crypto", icon: Bitcoin }] },
-  { title: "PREFERENCES", links: [{ label: "Settings", icon: Settings2 }, { label: "Security", icon: ShieldCheck }, { label: "Help center", icon: CircleHelp }] }
+type Page = "Home" | "Cards" | "Activity" | "Crypto" | "Settings" | "Security" | "Help center";
+const mainNav: { label: Page; icon: LucideIcon }[] = [
+  { label: "Home", icon: Home }, { label: "Cards", icon: CreditCard },
+  { label: "Activity", icon: ArrowDownUp }, { label: "Crypto", icon: Bitcoin }
 ];
+const settingsNav: { label: Page; icon: LucideIcon }[] = [
+  { label: "Settings", icon: Settings2 }, { label: "Security", icon: ShieldCheck }, { label: "Help center", icon: CircleHelp }
+];
+const mobileNav: { label: Page; icon: LucideIcon }[] = [...mainNav, { label: "Settings", icon: LayoutGrid }];
+const fmt = (cents: number, currency = "EUR") => new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: 2 }).format(cents / 100);
+const signed = (cents: number) => `${cents > 0 ? "+" : cents < 0 ? "−" : ""}${fmt(Math.abs(cents))}`;
+const shortDate = (date: string) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(`${date}T12:00:00`));
+const prettyDate = (date: string) => { const key = transactionDateKey(date); return key ? shortDate(key) : "Date unavailable"; };
+
+function IconButton({ label, onClick, children, expanded }: { label: string; onClick: () => void; children: React.ReactNode; expanded?: boolean }) {
+  return <button type="button" className="icon-button" aria-label={label} aria-expanded={expanded} onClick={onClick}>{children}</button>;
+}
+function SectionHeading({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description?: string; action?: React.ReactNode }) {
+  return <div className="section-heading"><div>{eyebrow && <div className="eyebrow">{eyebrow}</div>}<h2>{title}</h2>{description && <p>{description}</p>}</div>{action}</div>;
+}
+function Metric({ label, value, icon: Icon, detail, accent }: { label: string; value: string; icon: LucideIcon; detail: string; accent?: boolean }) {
+  return <article className={`metric-card ${accent ? "metric-accent" : ""}`}><div className="metric-top"><span>{label}</span><span className="metric-icon"><Icon size={17}/></span></div><div className="metric-value">{value}</div><div className="metric-detail">{detail}</div></article>;
+}
+function TransactionRows({ items, visible, emptyMessage = "No transactions to show." }: { items: Transaction[]; visible: boolean; emptyMessage?: string }) {
+  if (!items.length) return <div className="empty-state"><Activity size={20}/><p>{emptyMessage}</p></div>;
+  return <div className="transactions">{items.map(item => <div className="transaction" key={item.id}>
+    <div className={`transaction-icon ${item.amount > 0 ? "incoming" : ""}`} aria-hidden="true">{item.initials}</div>
+    <div className="transaction-name"><strong>{item.merchant}</strong><span>{item.category} <span aria-hidden="true">·</span> {prettyDate(item.date)} <span className="mobile-status"> · {item.status}</span></span></div>
+    <div className="transaction-status"><span className={`status-dot ${item.status}`}/>{item.status}</div>
+    <div className="transaction-amount"><strong>{visible ? signed(toCents(item.amount)) : "••••"}</strong><span>{item.amount > 0 ? "Incoming" : "Outgoing"}</span></div>
+  </div>)}</div>;
+}
 
 export default function AppShell() {
-  const [active, setActive] = useState("Home");
+  const [active, setActive] = useState<Page>("Home");
+  const [period, setPeriod] = useState<Period>(30);
   const [transferOpen, setTransferOpen] = useState(false);
   const [recipient, setRecipient] = useState("");
-  const [amount, setAmount] = useState("25");
+  const [amount, setAmount] = useState("25.00");
+  const [formError, setFormError] = useState("");
   const [notice, setNotice] = useState("");
-  const balance = useDemoStore((s) => s.balance);
-  const card = useDemoStore((s) => s.card);
-  const items = useDemoStore((s) => s.items);
-  const balanceVisible = useDemoStore((s) => s.balanceVisible);
-  const toggleBalance = useDemoStore((s) => s.toggleBalance);
-  const toggleCardFrozen = useDemoStore((s) => s.toggleCardFrozen);
-  const simulateTransfer = useDemoStore((s) => s.simulateTransfer);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [ready, setReady] = useState(false);
+  const [storageWarning, setStorageWarning] = useState(false);
+  const [today, setToday] = useState<Date | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const balance = useDemoStore(s => s.balance);
+  const card = useDemoStore(s => s.card);
+  const items = useDemoStore(s => s.items);
+  const balanceVisible = useDemoStore(s => s.balanceVisible);
+  const toggleBalance = useDemoStore(s => s.toggleBalance);
+  const toggleCardFrozen = useDemoStore(s => s.toggleCardFrozen);
+  const simulateTransfer = useDemoStore(s => s.simulateTransfer);
 
-  function sendDemoTransfer() {
-    const result = simulateTransfer(recipient, Number(amount));
-    setNotice(result.message);
-    if (result.ok) { setTransferOpen(false); setRecipient(""); }
-  }
+  useEffect(() => {
+    const onStorageError = () => setStorageWarning(true);
+    window.addEventListener("nivo-storage-error", onStorageError);
+    // Persist the initial fixture dates the first time, rather than regenerating them on every reload.
+    try { const saved = localStorage.getItem("nivo-demo-state-v1"); if (saved) JSON.parse(saved); else useDemoStore.setState({ items: useDemoStore.getState().items }); }
+    catch { setStorageWarning(true); }
+    setToday(new Date());
+    setReady(true);
+    return () => window.removeEventListener("nivo-storage-error", onStorageError);
+  }, []);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (transferOpen && !dialog.open) dialog.showModal();
+    if (!transferOpen && dialog.open) dialog.close();
+  }, [transferOpen]);
+  const overview = useMemo(() => calculateOverview(items, period, today || new Date()), [items, period, today]);
+  const activityItems = useMemo(() => overview.sorted.filter(item => (!category || item.category === category) && `${item.merchant} ${item.category} ${item.status}`.toLowerCase().includes(query.toLowerCase().trim())), [overview.sorted, query, category]);
+  const value = (cents: number) => balanceVisible ? fmt(cents) : "••••••";
+  const go = (page: Page) => { setActive(page); setNotificationsOpen(false); setProfileOpen(false); window.scrollTo({ top: 0, behavior: "auto" }); };
+  const openActivity = (selectedCategory = "") => { setCategory(selectedCategory); setQuery(""); go("Activity"); };
+  const openTransfer = () => { setFormError(""); setTransferOpen(true); };
+  const sendDemoTransfer = () => {
+    const result = simulateTransfer(recipient, amount);
+    if (!result.ok) { setFormError(result.message); return; }
+    setTransferOpen(false); setRecipient(""); setFormError(""); setNotice(result.message);
+    setToday(new Date());
+  };
+  const periodLabel = `Last ${period} days`;
+  const nowLabel = today ? new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(today) : "";
 
-  return (
-    <main className="min-h-screen p-3 md:p-6 xl:p-8">
-      <div className="mx-auto flex min-h-[calc(100vh-24px)] max-w-[1600px] overflow-hidden rounded-[28px] border border-white bg-white shadow-soft md:min-h-[calc(100vh-48px)]">
-        <aside className="hidden w-[230px] shrink-0 flex-col border-r border-nivo-line bg-white p-6 lg:flex">
-          <button className="mb-10 flex items-center gap-2 text-left" onClick={() => setActive("Home")} aria-label="NIVO home">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-nivo-lime font-black text-nivo-forest">N</span>
-            <span className="text-xl font-black tracking-[-0.06em]">nivo<span className="text-nivo-forest">.</span></span>
-          </button>
-          {navGroups.map((group) => (
-            <div className="mb-8" key={group.title}>
-              <p className="mb-3 px-3 text-[10px] font-bold tracking-[0.18em] text-nivo-muted">{group.title}</p>
-              <nav className="space-y-1">
-                {group.links.map(({ label, icon: Icon }) => (
-                  <button key={label} onClick={() => setActive(label)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition ${active === label ? "bg-nivo-forest text-white" : "text-slate-500 hover:bg-nivo-cloud hover:text-nivo-forest"}`}>
-                    <Icon size={17} strokeWidth={1.8}/>{label}
-                  </button>
-                ))}
-              </nav>
-            </div>
-          ))}
-          <div className="mt-auto rounded-2xl bg-nivo-cloud p-4">
-            <div className="mb-2 flex items-center gap-2 text-nivo-forest"><ShieldCheck size={17}/><span className="text-xs font-bold">Demo environment</span></div>
-            <p className="text-xs leading-5 text-slate-500">All balances and operations are simulated. No real money moves.</p>
-          </div>
-        </aside>
-
-        <section className="min-w-0 flex-1 bg-[#FAFCF8]">
-          <header className="flex items-center justify-between border-b border-nivo-line bg-white/80 px-5 py-4 backdrop-blur md:px-8">
-            <div className="flex items-center gap-3 lg:hidden">
-              <span className="grid h-9 w-9 place-items-center rounded-xl bg-nivo-lime font-black text-nivo-forest">N</span>
-              <span className="text-xl font-black tracking-[-0.06em]">nivo.</span>
-            </div>
-            <div className="hidden items-center gap-2 text-sm text-slate-400 md:flex"><span>Workspace</span><span>/</span><span className="font-semibold text-nivo-ink">{active}</span></div>
-            <div className="flex items-center gap-3">
-              <span className="hidden rounded-full bg-nivo-cloud px-3 py-1.5 text-[11px] font-bold text-nivo-forest sm:inline-flex">● DEMO MODE</span>
-              <button className="relative grid h-10 w-10 place-items-center rounded-full border border-nivo-line bg-white text-slate-600" aria-label="Notifications"><Bell size={17}/><span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-nivo-lime"/></button>
-              <button className="flex items-center gap-2 rounded-full border border-nivo-line bg-white py-1.5 pl-1.5 pr-3">
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-nivo-forest text-[10px] font-bold text-white">CM</span>
-                <span className="hidden text-xs font-semibold sm:inline">Chelton</span><ChevronDown size={13}/>
-              </button>
-            </div>
-          </header>
-
-          <div className="p-4 pb-24 md:p-8 md:pb-8">
-            {active !== "Home" && (
-              <div className="mb-5 flex items-start justify-between rounded-2xl border border-nivo-line bg-white p-5">
-                <div><p className="text-xs font-bold uppercase tracking-[0.15em] text-nivo-muted">NIVO workspace</p><h2 className="mt-1 text-2xl font-bold">{active}</h2><p className="mt-1 text-sm text-slate-500">This module is part of the phase-one navigation scaffold.</p></div>
-                <button onClick={() => setActive("Home")} className="rounded-xl border border-nivo-line p-2" aria-label="Back to home"><X size={16}/></button>
-              </div>
-            )}
-
-            <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-              <div><p className="mb-2 text-xs font-semibold uppercase tracking-[0.17em] text-nivo-muted">Monday, October 12, 2026</p><h1 className="text-3xl font-bold tracking-[-0.055em] md:text-[38px]">Your money, <span className="text-nivo-muted">in motion.</span></h1><p className="mt-2 text-sm text-slate-500">Here&apos;s your financial overview.</p></div>
-              <button onClick={() => setTransferOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-full bg-nivo-forest px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b4b3c]"><ArrowUpRight size={16}/> New transfer</button>
-            </div>
-
-            <div className="grid gap-5 xl:grid-cols-[1.35fr_0.9fr_0.8fr]">
-              <div className="space-y-5">
-                <div className="rounded-[24px] bg-white p-5 shadow-sm ring-1 ring-nivo-line md:p-6">
-                  <div className="flex items-center justify-between"><p className="text-sm font-semibold text-slate-500">Total balance <span className="ml-1 rounded-full bg-nivo-cloud px-2 py-1 text-[10px] text-nivo-forest">DEMO</span></p><button onClick={toggleBalance} className="rounded-full border border-nivo-line p-2 text-slate-500" aria-label={balanceVisible ? "Hide balance" : "Show balance"}>{balanceVisible ? <Eye size={16}/> : <EyeOff size={16}/>}</button></div>
-                  <div className="mt-3 flex items-baseline gap-2"><p className="text-4xl font-bold tracking-[-0.06em] md:text-5xl">{balanceVisible ? money(balance) : "••••••"}</p><span className="text-xs font-semibold text-slate-400">EUR</span></div>
-                  <div className="mt-6 grid grid-cols-2 gap-3">
-                    <button onClick={() => setTransferOpen(true)} className="flex items-center gap-3 rounded-2xl bg-nivo-cloud p-3 text-left transition hover:bg-nivo-lime/40"><span className="grid h-9 w-9 place-items-center rounded-xl bg-white text-nivo-forest"><ArrowUpRight size={17}/></span><span><b className="block text-xs">Send</b><small className="text-slate-500">Transfer money</small></span></button>
-                    <button onClick={() => setNotice("Add money is a demo placeholder. No bank connection is configured.")} className="flex items-center gap-3 rounded-2xl bg-nivo-cloud p-3 text-left transition hover:bg-nivo-lime/40"><span className="grid h-9 w-9 place-items-center rounded-xl bg-white text-nivo-forest"><Plus size={17}/></span><span><b className="block text-xs">Add money</b><small className="text-slate-500">Top up wallet</small></span></button>
-                  </div>
-                </div>
-
-                <div className="rounded-[24px] bg-white p-5 shadow-sm ring-1 ring-nivo-line md:p-6">
-                  <div className="mb-5 flex items-center justify-between"><div><h2 className="font-bold">Recent activity</h2><p className="mt-1 text-xs text-slate-400">Your latest demo transactions</p></div><button onClick={() => setActive("Activity")} className="text-xs font-bold text-nivo-forest">View all ↗</button></div>
-                  <div className="space-y-1">
-                    {items.slice(0, 5).map((item) => (
-                      <div key={item.id} className="flex items-center gap-3 rounded-xl py-3">
-                        <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-bold ${item.amount > 0 ? "bg-nivo-lime/40 text-nivo-forest" : "bg-slate-100 text-slate-600"}`}>{item.initials}</span>
-                        <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{item.merchant}</p><p className="mt-1 text-xs text-slate-400">{item.category} · {item.date}</p></div>
-                        <div className="text-right"><p className={`text-sm font-bold ${item.amount > 0 ? "text-nivo-forest" : "text-nivo-ink"}`}>{item.amount > 0 ? "+" : "−"}{money(Math.abs(item.amount))}</p><p className="mt-1 text-[10px] capitalize text-slate-400">{item.status}</p></div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-5">
-                <div className="relative min-h-[220px] overflow-hidden rounded-[24px] bg-nivo-lime p-5 text-nivo-forest md:p-6">
-                  <div className="absolute -right-14 -top-16 h-56 w-56 rounded-full border-[30px] border-white/20"/><div className="absolute -right-3 top-12 h-32 w-32 rounded-full border-[18px] border-nivo-forest/10"/>
-                  <div className="relative flex items-start justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.14em]">NIVO virtual</p><p className="mt-1 text-xs opacity-70">Everyday card</p></div><span className="text-xl font-black italic tracking-tight">nivo.</span></div>
-                  <div className="relative mt-8 flex items-center gap-2"><span className="h-7 w-9 rounded-md border border-nivo-forest/30 bg-white/40"/><span className="text-xs">•••• •••• •••• {card.lastFour}</span></div>
-                  <div className="relative mt-5 flex items-end justify-between"><div><p className="text-[9px] uppercase tracking-widest opacity-60">Card holder</p><p className="mt-1 text-xs font-bold">{card.holder}</p></div><div className="text-right"><p className="text-[9px] uppercase tracking-widest opacity-60">Expires</p><p className="mt-1 text-xs font-bold">{card.expiry}</p></div></div>
-                  {card.frozen && <div className="absolute inset-0 grid place-items-center bg-nivo-forest/75 text-white backdrop-blur-[2px]"><div className="text-center"><Snowflake size={28} className="mx-auto mb-2"/><p className="font-bold">Card frozen</p></div></div>}
-                </div>
-                <div className="rounded-[24px] bg-white p-5 shadow-sm ring-1 ring-nivo-line">
-                  <div className="flex items-center justify-between"><div><h2 className="font-bold">Card controls</h2><p className="mt-1 text-xs text-slate-400">Demo card only</p></div><CreditCard className="text-nivo-forest" size={20}/></div>
-                  <button onClick={toggleCardFrozen} className={`mt-5 flex w-full items-center justify-between rounded-xl border p-3 text-sm font-semibold ${card.frozen ? "border-orange-200 bg-orange-50 text-orange-800" : "border-nivo-line text-nivo-ink"}`}><span className="flex items-center gap-2"><Snowflake size={16}/>{card.frozen ? "Unfreeze card" : "Freeze card"}</span><span className={`h-5 w-9 rounded-full p-0.5 ${card.frozen ? "bg-orange-400" : "bg-nivo-forest"}`}><span className={`block h-4 w-4 rounded-full bg-white transition ${card.frozen ? "translate-x-0" : "translate-x-4"}`}/></span></button>
-                </div>
-                <div className="rounded-[24px] bg-nivo-forest p-5 text-white">
-                  <div className="flex items-center justify-between"><div><p className="text-xs text-white/60">Crypto portfolio</p><p className="mt-2 text-2xl font-bold">{money(assets.reduce((sum, a) => sum + a.valueEur, 0))}</p></div><span className="grid h-10 w-10 place-items-center rounded-xl bg-nivo-lime text-nivo-forest"><Bitcoin size={20}/></span></div>
-                  <div className="mt-5 space-y-3">{assets.slice(0, 2).map((asset) => <div key={asset.symbol} className="flex items-center justify-between"><div><span className="text-sm font-semibold">{asset.symbol}</span><span className="ml-2 text-xs text-white/50">{asset.name}</span></div><div className="text-right"><p className="text-sm font-semibold">{money(asset.valueEur)}</p><p className={`text-[10px] ${asset.changePercent >= 0 ? "text-nivo-lime" : "text-rose-300"}`}>{asset.changePercent > 0 ? "+" : ""}{asset.changePercent}% <span className="text-white/40">demo</span></p></div></div>)}</div>
-                  <button onClick={() => setActive("Crypto")} className="mt-5 w-full rounded-xl bg-white/10 py-3 text-xs font-bold hover:bg-white/15">Explore portfolio ↗</button>
-                </div>
-              </div>
-
-              <div className="space-y-5 xl:col-span-1">
-                <div className="rounded-[24px] bg-white p-5 shadow-sm ring-1 ring-nivo-line">
-                  <div className="flex items-center justify-between"><div><h2 className="font-bold">Balance trend</h2><p className="mt-1 text-xs text-slate-400">Illustrative demo data</p></div><ChartNoAxesCombined size={18} className="text-nivo-forest"/></div>
-                  <div className="mt-6 flex h-[150px] items-end gap-2">{chartData.map((point, index) => <div key={point.day} className="flex h-full flex-1 flex-col items-center justify-end gap-2"><div title={`${point.day}: ${money(point.value)}`} className={`w-full rounded-t-md ${index === chartData.length - 1 ? "bg-nivo-lime" : "bg-nivo-forest/10"}`} style={{ height: `${(point.value / 8000) * 100}%` }}/><span className="text-[10px] text-slate-400">{point.day}</span></div>)}</div>
-                  <p className="mt-4 rounded-xl bg-nivo-cloud p-3 text-xs leading-5 text-slate-500">This chart uses sample values and does not represent verified account performance.</p>
-                </div>
-                <div className="rounded-[24px] bg-white p-5 shadow-sm ring-1 ring-nivo-line">
-                  <div className="mb-4 flex items-center justify-between"><h2 className="font-bold">Shortcuts</h2><MoreHorizontal size={18} className="text-slate-400"/></div>
-                  <div className="grid grid-cols-2 gap-3">
-                    {[{label:"Cards",icon:CreditCard},{label:"Crypto",icon:Bitcoin},{label:"Activity",icon:ArrowLeftRight},{label:"Security",icon:LockKeyhole}].map(({label,icon:Icon})=><button key={label} onClick={()=>setActive(label==="Security"?"Security":label==="Activity"?"Activity":label)} className="flex flex-col items-start gap-4 rounded-2xl border border-nivo-line p-3 text-left transition hover:border-nivo-lime hover:bg-nivo-cloud"><Icon size={19} className="text-nivo-forest"/><span className="text-xs font-semibold">{label}<span className="ml-1 text-nivo-muted">↗</span></span></button>)}
-                  </div>
-                </div>
-              </div>
-            </div>
-            {notice && <div role="status" className="fixed bottom-20 left-4 right-4 z-40 mx-auto max-w-lg rounded-2xl bg-nivo-forest px-4 py-3 text-sm text-white shadow-xl md:bottom-6"><div className="flex items-start justify-between gap-3"><span>{notice}</span><button onClick={()=>setNotice("")} aria-label="Dismiss notification"><X size={16}/></button></div></div>}
-          </div>
-        </section>
-      </div>
-
-      <nav className="fixed inset-x-3 bottom-3 z-30 grid grid-cols-5 rounded-2xl border border-nivo-line bg-white/95 p-2 shadow-lg backdrop-blur lg:hidden">
-        {[{label:"Home",icon:Home},{label:"Cards",icon:CreditCard},{label:"Activity",icon:ArrowLeftRight},{label:"Crypto",icon:Bitcoin},{label:"Settings",icon:LayoutGrid}].map(({label,icon:Icon})=><button key={label} onClick={()=>setActive(label)} className={`flex flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-semibold ${active===label?"bg-nivo-lime/50 text-nivo-forest":"text-slate-400"}`}><Icon size={18}/>{label}</button>)}
-      </nav>
-
-      {transferOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-nivo-forest/35 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="transfer-title">
-        <div className="w-full max-w-md rounded-[28px] bg-white p-6 shadow-2xl">
-          <div className="mb-6 flex items-start justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.15em] text-nivo-muted">Demo workflow</p><h2 id="transfer-title" className="mt-1 text-2xl font-bold">New transfer</h2><p className="mt-1 text-sm text-slate-500">No real money will be moved.</p></div><button onClick={()=>{setTransferOpen(false);setNotice("");}} className="rounded-full border border-nivo-line p-2" aria-label="Close transfer"><X size={17}/></button></div>
-          <label className="mb-2 block text-xs font-bold text-slate-600" htmlFor="recipient">Recipient name</label><input id="recipient" value={recipient} onChange={e=>setRecipient(e.target.value)} placeholder="e.g. Alex Morgan" className="mb-4 w-full rounded-xl border border-nivo-line px-4 py-3 text-sm outline-none focus:border-nivo-forest"/>
-          <label className="mb-2 block text-xs font-bold text-slate-600" htmlFor="amount">Amount (EUR)</label><input id="amount" type="number" min="0.01" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} className="w-full rounded-xl border border-nivo-line px-4 py-3 text-sm outline-none focus:border-nivo-forest"/>
-          <div className="my-5 flex items-center justify-between rounded-xl bg-nivo-cloud p-4"><span className="text-sm text-slate-500">Available demo balance</span><b>{money(balance)}</b></div>
-          <button onClick={sendDemoTransfer} className="w-full rounded-full bg-nivo-forest py-3.5 text-sm font-bold text-white hover:bg-[#0b4b3c]">Confirm demo transfer</button>
-          {notice && <p role="status" className="mt-3 text-sm text-nivo-forest">{notice}</p>}
+  return <div className="app-frame">
+    <aside className="sidebar" aria-label="Main navigation">
+      <button className="brand" onClick={() => go("Home")} aria-label="NIVO home"><span className="brand-mark">n</span><span>nivo<span className="brand-dot">.</span></span></button>
+      <div className="workspace-label">YOUR WORKSPACE <span>01</span></div>
+      <nav aria-label="Overview"><p className="nav-caption">MENU</p>{mainNav.map(({label, icon: Icon}) => <button key={label} onClick={() => go(label)} aria-current={active === label ? "page" : undefined} className={`nav-item ${active === label ? "active" : ""}`}><Icon size={18}/><span>{label === "Home" ? "Overview" : label}</span>{active === label && <span className="nav-active-dot"/>}</button>)}</nav>
+      <nav aria-label="Preferences" className="preferences-nav"><p className="nav-caption">GENERAL</p>{settingsNav.map(({label, icon: Icon}) => <button key={label} onClick={() => go(label)} aria-current={active === label ? "page" : undefined} className={`nav-item ${active === label ? "active" : ""}`}><Icon size={18}/><span>{label}</span></button>)}</nav>
+      <div className="sidebar-footer"><span className="footer-shield"><ShieldCheck size={17}/></span><div><strong>Demo environment</strong><p>Simulated money, real clarity.</p></div></div>
+    </aside>
+    <div className="main-shell">
+      <header className="topbar">
+        <div className="mobile-brand"><span className="brand-mark">n</span><strong>nivo<span className="brand-dot">.</span></strong></div>
+        <div className="breadcrumb"><span>Workspace</span><ChevronRight size={14}/><strong>{active === "Home" ? "Overview" : active}</strong></div>
+        <div className="header-actions"><span className="demo-pill"><span/> DEMO MODE</span>
+          <div className="popover-wrap"><IconButton label="Notifications" expanded={notificationsOpen} onClick={() => {setNotificationsOpen(!notificationsOpen);setProfileOpen(false);}}><Bell size={18}/></IconButton>{notificationsOpen && <div className="popover"><strong>Notifications</strong><p>No notifications yet. Your demo activity appears in the dashboard.</p><button onClick={() => openActivity()}>View activity <ArrowRight size={14}/></button></div>}</div>
+          <div className="header-divider"/>
+          <div className="popover-wrap"><button className="profile-button" onClick={() => {setProfileOpen(!profileOpen);setNotificationsOpen(false);}} aria-expanded={profileOpen} aria-label="Demo profile"><span className="avatar">N</span><span className="profile-text"><strong>Demo profile</strong><small>Personal workspace</small></span><ChevronDown size={15}/></button>{profileOpen && <div className="popover profile-popover"><strong>Demo profile</strong><p>No account or authentication is connected.</p><button onClick={() => go("Settings")}>Workspace settings <ArrowRight size={14}/></button></div>}</div>
         </div>
-      </div>}
-    </main>
-  );
+      </header>
+      <main className="main-content" id="main-content">
+        {!ready ? <div className="loading-state" role="status"><span className="loading-dot"/> Loading your demo workspace…</div> : <>
+          {storageWarning && <div className="inline-warning" role="status">Demo storage could not be read or written. Changes may not persist.</div>}
+          {active === "Home" ? <>
+            <div className="welcome"><div><div className="welcome-date"><span className="date-dot"/>{nowLabel}</div><h1>Your money, <em>made clear.</em></h1><p>Welcome to your financial overview. Everything in one place.</p></div><button className="primary-button" onClick={openTransfer}><ArrowUpRight size={17}/> Send money</button></div>
+            <div className="overview-label"><div><span className="eyebrow">THE BIG PICTURE</span><h2>Overview <span className="demo-tag">DEMO DATA</span></h2></div><div className="period-control"><label htmlFor="period">Time period</label><select id="period" value={period} onChange={e => setPeriod(Number(e.target.value) as Period)}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select><ChevronDown size={14}/></div></div>
+            <div className="metrics-grid">
+              <Metric label="Available balance" value={value(toCents(balance))} icon={Wallet} detail="EUR · Demo account" accent/>
+              <Metric label="Income" value={value(overview.income)} icon={ArrowDownLeft} detail={`${periodLabel} · completed`}/>
+              <Metric label="Expenses" value={value(overview.expenses)} icon={ArrowUpRight} detail={`${periodLabel} · completed`}/>
+              <Metric label="Net cash flow" value={balanceVisible ? signed(overview.net) : "••••••"} icon={ArrowDownUp} detail="Income minus expenses"/>
+            </div>
+            <div className="dashboard-grid">
+              <div className="dashboard-main">
+                <section className="panel chart-panel" aria-labelledby="activity-heading">
+                  <div className="section-heading"><div><div className="eyebrow">YOUR CASH FLOW</div><h2 id="activity-heading">Financial activity</h2><p>Income and expenses over time</p></div><span className="period-chip">{periodLabel}</span></div>
+                  <div className="chart-legend"><span><i className="legend-income"/> Income</span><span><i className="legend-expense"/> Expenses <small>(hatched)</small></span></div>
+                  {!balanceVisible ? <div className="chart-empty"><EyeOff size={20}/><strong>Amounts are hidden</strong><span>Show balances to view financial activity.</span></div> : !overview.hasActivity ? <div className="chart-empty"><Activity size={21}/><strong>No completed activity</strong><span>There are no income or expense transactions in this period.</span></div> : <div className="chart-wrap" role="img" aria-label={`Financial activity, ${periodLabel}: income ${fmt(overview.income)}, expenses ${fmt(overview.expenses)}. A detailed transaction list follows.`}>
+                    <ResponsiveContainer width="100%" height="100%"><BarChart data={overview.activity} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barGap={4}>
+                      <defs><pattern id="expenseHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#dcead9"/><line x1="0" y1="0" x2="0" y2="6" stroke="#78a082" strokeWidth="2"/></pattern></defs>
+                      <CartesianGrid vertical={false} stroke="#eaf0e9" strokeDasharray="3 4"/><XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: "#5c7262", fontSize: 11 }} tickFormatter={shortDate} interval={0} minTickGap={5}/><YAxis axisLine={false} tickLine={false} tick={{ fill: "#5c7262", fontSize: 10 }} tickFormatter={v => v >= 100000 ? `€${(v / 100000).toLocaleString(undefined, { maximumFractionDigits: 1 })}k` : `€${Math.round(v / 100)}`} width={47}/>
+                      <Tooltip cursor={{fill:"#f4f8f2"}} formatter={(v: number, name: string) => [fmt(v), name === "income" ? "Income" : "Expenses"]} labelFormatter={(_, payload) => { const p = payload?.[0]?.payload; return p ? `${shortDate(p.date)}${p.endDate !== p.date ? ` – ${shortDate(p.endDate)}` : ""}` : ""; }} contentStyle={{border:"1px solid #e3ebe3",borderRadius:12,fontSize:12}}/>
+                      <Bar dataKey="income" fill="#0d513d" radius={[4,4,0,0]} maxBarSize={20}/><Bar dataKey="expenses" fill="url(#expenseHatch)" radius={[4,4,0,0]} maxBarSize={20}/>
+                    </BarChart></ResponsiveContainer></div>}
+                  <div className="chart-note"><Info size={15}/><span>Completed income and expenses only. Transfers and pending activity are excluded.</span></div>
+                </section>
+                <section className="panel transactions-panel" aria-labelledby="recent-heading">
+                  <div className="section-heading"><div><div className="eyebrow">THE LATEST</div><h2 id="recent-heading">Recent transactions</h2><p>Your most recent demo activity</p></div><button className="text-link" onClick={() => openActivity()}>View all <ArrowRight size={15}/></button></div>
+                  <TransactionRows items={overview.sorted.slice(0, 5)} visible={balanceVisible}/>
+                </section>
+              </div>
+              <div className="dashboard-side">
+                <section className="panel account-panel" id="accounts"><SectionHeading eyebrow="YOUR ACCOUNTS" title="Account overview" action={<IconButton label={balanceVisible ? "Hide financial amounts" : "Show financial amounts"} onClick={toggleBalance}>{balanceVisible ? <Eye size={17}/> : <EyeOff size={17}/>}</IconButton>}/>
+                  <div className="account-card"><div className="account-card-top"><span>AVAILABLE BALANCE</span><span className="account-currency">EUR</span></div><div className="account-balance">{value(toCents(balance))}</div><div className="account-card-bottom"><span><span className="account-mini-icon"><Wallet size={15}/></span> Everyday account</span><span>DEMO</span></div></div>
+                  <button className="account-link" onClick={() => setAccountOpen(!accountOpen)} aria-expanded={accountOpen}><span><strong>Everyday account</strong><small>EUR · Local demo wallet</small></span><ChevronRight size={17} className={accountOpen ? "rotated" : ""}/></button>
+                  {accountOpen && <div className="account-details"><div><span>Account type</span><strong>Simulated wallet</strong></div><div><span>Available</span><strong>{value(toCents(balance))}</strong></div><p>No bank account or account identifier is connected.</p></div>}
+                </section>
+                <section className="panel quick-panel"><SectionHeading eyebrow="MOVE WITH EASE" title="Quick actions"/><div className="quick-grid">
+                  <button onClick={openTransfer}><span><ArrowUpRight size={18}/></span><strong>Send</strong><small>Demo transfer</small></button>
+                  <button onClick={() => setNotice("Add money is unavailable: no bank connection is configured.")}><span><Plus size={18}/></span><strong>Add money</strong><small>Not connected</small></button>
+                  <button onClick={() => go("Cards")}><span><CreditCard size={18}/></span><strong>Cards</strong><small>View card</small></button>
+                  <button onClick={() => openActivity()}><span><ArrowDownUp size={18}/></span><strong>Activity</strong><small>All transactions</small></button>
+                </div></section>
+                <section className="panel spending-panel"><SectionHeading eyebrow="WHERE IT GOES" title="Spending breakdown" description={periodLabel}/>
+                  <div className="spending-total"><span>Completed expenses</span><strong>{value(overview.expenses)}</strong></div>
+                  {!balanceVisible ? <p className="muted-message">Show balances to see the breakdown.</p> : overview.spending.length === 0 ? <p className="muted-message">No completed expenses in this period.</p> : <div className="category-list">{overview.spending.map((item, index) => <button key={item.category} onClick={() => openActivity(item.category)} className="category-row" aria-label={`View ${item.category} transactions`}><span className="category-label"><span><i className={`category-dot color-${index % 4}`}/>{item.category}</span><strong>{fmt(item.cents)} <small>· {item.percentage.toFixed(0)}%</small></strong></span><span className="progress-track"><span className={`progress-fill color-${index % 4}`} style={{ width: `${item.percentage}%` }}/></span></button>)}</div>}
+                </section>
+                <div className="insight-card"><span className="insight-icon"><Info size={16}/></span><div><strong>A little perspective</strong><p>{overview.undated > 0 ? `${overview.undated} older demo transaction${overview.undated === 1 ? " has" : "s have"} no reliable date and ${overview.undated === 1 ? "is" : "are"} excluded from period totals.` : "Your insights are based on completed demo transactions, not financial advice."}</p></div></div>
+              </div>
+            </div>
+            <div className="bottom-disclaimer"><ShieldCheck size={15}/> Your demo workspace is simulated. No real money is connected or moved. <span>BUILT FOR CLARITY ✳</span></div>
+          </> : active === "Activity" ? <>
+            <div className="page-heading"><div><div className="eyebrow">YOUR WORKSPACE / ACTIVITY</div><h1>All activity<span className="heading-dot">.</span></h1><p>Browse your locally stored demo transactions.</p></div><button className="secondary-button" onClick={() => go("Home")}>Back to overview</button></div>
+            <section className="panel full-panel"><SectionHeading eyebrow="TRANSACTION HISTORY" title="Your activity" description="All statuses · all dates"/><div className="filter-row"><div className="search-box"><Search size={17}/><label htmlFor="transaction-search" className="sr-only">Search transactions</label><input id="transaction-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search transactions"/></div>{category && <button className="filter-chip" onClick={() => setCategory("")}>Category: {category} <X size={14}/><span className="sr-only"> Clear category filter</span></button>}</div><TransactionRows items={activityItems} visible={balanceVisible} emptyMessage="No transactions match your search."/><p className="table-note">Pending and failed transactions are shown here but excluded from dashboard totals. Transfers are not counted as income or expenses.</p></section>
+          </> : active === "Cards" ? <>
+            <div className="page-heading"><div><div className="eyebrow">YOUR WORKSPACE / CARDS</div><h1>Your cards<span className="heading-dot">.</span></h1><p>Manage your simulated NIVO card.</p></div><button className="secondary-button" onClick={() => go("Home")}>Back to overview</button></div>
+            <div className="cards-page"><section className="demo-card"><div className="card-top"><span>NIVO VIRTUAL<br/><small>EVERYDAY CARD · DEMO</small></span><b>nivo.</b></div><div className="card-chip"/><div className="card-number">•••• &nbsp; •••• &nbsp; •••• &nbsp; {card.lastFour}</div><div className="card-bottom"><span>CARD HOLDER<strong>{card.holder}</strong></span><span>EXPIRES<strong>{card.expiry}</strong></span></div>{card.frozen && <div className="card-frozen"><Snowflake size={24}/> Card frozen</div>}</section><section className="panel card-controls"><SectionHeading eyebrow="CARD SETTINGS" title="Card controls" description="Changes are stored only in this browser."/><button className="control-row" onClick={toggleCardFrozen} aria-pressed={card.frozen}><span><Snowflake size={19}/><span><strong>{card.frozen ? "Unfreeze card" : "Freeze card"}</strong><small>{card.frozen ? "This demo card is frozen" : "Temporarily pause this demo card"}</small></span></span><span className={`switch ${card.frozen ? "on" : ""}`}><i/></span></button><p className="table-note">This card is a fixture. No real card is affected.</p></section></div>
+          </> : active === "Crypto" ? <>
+            <div className="page-heading"><div><div className="eyebrow">YOUR WORKSPACE / CRYPTO</div><h1>Crypto portfolio<span className="heading-dot">.</span></h1><p>Illustrative demo assets, not connected to an exchange.</p></div><button className="secondary-button" onClick={() => go("Home")}>Back to overview</button></div>
+            <section className="panel full-panel"><SectionHeading eyebrow="DEMO HOLDINGS" title="Portfolio" action={<IconButton label={balanceVisible ? "Hide financial amounts" : "Show financial amounts"} onClick={toggleBalance}>{balanceVisible ? <Eye size={17}/> : <EyeOff size={17}/>}</IconButton>}/><div className="portfolio-total"><span>Illustrative value in EUR</span><strong>{value(assets.reduce((sum, asset) => sum + toCents(asset.valueEur), 0))}</strong><small>Separate from available account balance</small></div>{assets.map(asset => <div className="asset-row" key={asset.symbol}><span className="asset-icon"><Bitcoin size={18}/></span><span className="asset-name"><strong>{asset.name}</strong><small>{asset.symbol}</small></span><span className="asset-value"><strong>{value(toCents(asset.valueEur))}</strong><small>{balanceVisible ? `${asset.quantity} ${asset.symbol}` : "••••"}</small></span></div>)}</section>
+          </> : <>
+            <div className="page-heading"><div><div className="eyebrow">YOUR WORKSPACE / {active.toUpperCase()}</div><h1>{active}<span className="heading-dot">.</span></h1><p>Demo workspace information.</p></div><button className="secondary-button" onClick={() => go("Home")}>Back to overview</button></div>
+            <section className="panel full-panel"><SectionHeading eyebrow="NIVO DEMO" title={active} description={active === "Settings" ? "Manage the information shown in this local demo." : active === "Security" ? "This prototype does not connect to a financial institution." : "About this prototype"}/>{active === "Settings" ? <><button className="control-row" onClick={toggleBalance}><span><Eye size={19}/><span><strong>Financial amounts</strong><small>{balanceVisible ? "Currently visible" : "Currently hidden"}</small></span></span><span>{balanceVisible ? "Hide" : "Show"}</span></button><button className="control-row" onClick={() => go("Security")}><span><ShieldCheck size={19}/><span><strong>Security</strong><small>About the demo environment</small></span></span><ChevronRight size={17}/></button><button className="control-row" onClick={() => go("Help center")}><span><CircleHelp size={19}/><span><strong>Help center</strong><small>Learn about this prototype</small></span></span><ChevronRight size={17}/></button></> : <div className="information-block"><span><LockKeyhole size={21}/></span><div><strong>Designed for demonstration</strong><p>No authentication, bank, card issuer, or exchange is connected. Data is stored in this browser only. Do not enter real personal or payment information.</p></div></div>}</section>
+          </>}
+        </>}
+      </main>
+    </div>
+    <nav className="mobile-nav" aria-label="Mobile navigation">{mobileNav.map(({label, icon: Icon}) => <button key={label} onClick={() => go(label)} aria-current={active === label ? "page" : undefined} className={active === label ? "active" : ""}><Icon size={19}/><span>{label === "Home" ? "Overview" : label}</span></button>)}</nav>
+    {notice && <div className="toast" role="status"><Check size={18}/><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss message"><X size={17}/></button></div>}
+    <dialog ref={dialogRef} className="transfer-dialog" onClose={() => setTransferOpen(false)}><div className="dialog-heading"><div><div className="eyebrow">SIMULATED WORKFLOW</div><h2>Send demo money</h2><p>No real money will be moved.</p></div><IconButton label="Close transfer" onClick={() => setTransferOpen(false)}><X size={18}/></IconButton></div><form onSubmit={e => {e.preventDefault();sendDemoTransfer();}}><label htmlFor="recipient">Recipient name</label><input id="recipient" autoComplete="off" maxLength={80} value={recipient} onChange={e => setRecipient(e.target.value)} placeholder="e.g. Alex Morgan"/><label htmlFor="amount">Amount (EUR)</label><input id="amount" type="text" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} aria-describedby={formError ? "transfer-error" : undefined}/><div className="dialog-balance"><span>Available demo balance</span><strong>{value(toCents(balance))}</strong></div>{formError && <p id="transfer-error" className="form-error" role="alert">{formError}</p>}<button className="primary-button dialog-submit" type="submit">Confirm demo transfer <ArrowRight size={16}/></button></form></dialog>
+  </div>;
 }
